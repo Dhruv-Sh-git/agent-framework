@@ -8,6 +8,7 @@ import logging
 import math
 import mimetypes
 import os
+import re
 import shutil
 import stat
 import threading
@@ -749,12 +750,19 @@ def _should_retry_allowed_domain_registration(
     )
 
 
+_WINDOWS_DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
+
+
 def _normalize_mount_path(mount_path: str) -> str:
     raw_path = mount_path.strip().replace("\\", "/")
     if not raw_path:
         raise ValueError("mount_path must not be empty.")
+    if _WINDOWS_DRIVE_PREFIX.match(raw_path):
+        raise ValueError("mount_path must be a path under /input, not a Windows drive path.")
 
-    pure_path = PurePosixPath(raw_path)
+    # PurePosixPath keeps a leading "//" as its own root part, which would survive the
+    # filter below and make the result absolute. Strip every leading slash up front.
+    pure_path = PurePosixPath(raw_path.lstrip("/"))
     parts = [part for part in pure_path.parts if part not in {"", "/", "."}]
     if parts and parts[0] == "input":
         parts = parts[1:]

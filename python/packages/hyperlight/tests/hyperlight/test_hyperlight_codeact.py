@@ -19,7 +19,7 @@ import weakref
 from collections.abc import Awaitable, Callable, Coroutine, Generator, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from types import MappingProxyType, SimpleNamespace
 from typing import Any, Literal, cast
@@ -1972,6 +1972,49 @@ def test_execute_code_tool_normalizers_reject_invalid_inputs() -> None:
         execute_code_module._normalize_mount_path("/input/../escape")
     with pytest.raises(ValueError, match="must point to a concrete path under /input"):
         execute_code_module._normalize_mount_path("/input")
+
+
+@pytest.mark.parametrize(
+    ("mount_path", "expected"),
+    [
+        ("//tmp/escape", "tmp/escape"),
+        ("///tmp/escape", "tmp/escape"),
+        ("//input/data.txt", "data.txt"),
+        ("\\\\server\\share\\a.txt", "server/share/a.txt"),
+        ("/input//nested/./a.txt", "nested/a.txt"),
+    ],
+)
+def test_normalize_mount_path_strips_repeated_leading_slashes(mount_path: str, expected: str) -> None:
+    normalized = execute_code_module._normalize_mount_path(mount_path)
+
+    assert normalized == expected
+    assert not PurePosixPath(normalized).is_absolute()
+
+
+@pytest.mark.parametrize("mount_path", ["C:\\temp\\a.txt", "C:/temp/a.txt", "c:a.txt", " D:\\data "])
+def test_normalize_mount_path_rejects_windows_drive_paths(mount_path: str) -> None:
+    with pytest.raises(ValueError, match="not a Windows drive path"):
+        execute_code_module._normalize_mount_path(mount_path)
+
+
+def test_populate_input_dir_keeps_double_slash_mount_inside_input_root(tmp_path: Path) -> None:
+    source = tmp_path / "source.txt"
+    source.write_text("hello", encoding="utf-8")
+    input_root = tmp_path / "input"
+    input_root.mkdir()
+    file_mount = execute_code_module._normalize_file_mount_input((source, "//nested/source.txt"))
+    mount = execute_code_module._NormalizedFileMount(
+        host_path=Path(file_mount.host_path),
+        mount_path=file_mount.mount_path,
+        path_signature=(),
+    )
+
+    execute_code_module._populate_input_dir(
+        config=_build_run_config(file_mounts=(mount,)),
+        input_root=input_root,
+    )
+
+    assert (input_root / "nested" / "source.txt").read_text(encoding="utf-8") == "hello"
 
 
 def test_execute_code_tool_shape_guards_validate_pairs() -> None:
